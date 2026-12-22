@@ -17,11 +17,11 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1.0.105"
-caih = { git = "https://git.corbet.ch/corbet-ai/caih.git", rev = "e9a6d883eb9ede63f4fc520ee008ac5f5befae72", version = "0.1.0" }
+caih = { git = "https://git.corbet.ch/corbet-ai/caih.git", rev = "40add399e79d7a5c631add3dfa832b53e1f23594", version = "0.1.0" }
 caiz = { git = "https://git.corbet.ch/corbet-ai/caiz.git", rev = "41bc96efaed0d882605ccb14c1f282ff0a3462b6", version = "0.1.0" }
-cai-m = { git = "https://git.corbet.ch/corbet-ai/caim.git", rev = "3e4f5128d5e7ad5a5fc27f1984b47c013bb2072a", version = "0.1.0" }
+cai-m = { git = "https://git.corbet.ch/corbet-ai/caim.git", rev = "0df6899ddc890ff27a58fd94e3a477a78c80f678", version = "0.1.0" }
 humantime = "2.4.0"
-caij = { git = "https://git.corbet.ch/corbet-ai/caij.git", rev = "29266b083feec74736748238feee686c6f1697d8", version = "0.1.0" }
+caij = { git = "https://git.corbet.ch/corbet-ai/caij.git", rev = "da927cefb1587c7014032b89c14159f65c585d84", version = "0.1.0" }
 clap = { version = "4.6.10", features = ["derive"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
