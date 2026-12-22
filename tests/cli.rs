@@ -197,3 +197,42 @@ fn the_wait_of_an_ended_job_ends() {
     assert_eq!(json(&reconcile())[0]["state"], "expired");
     assert_eq!(json(&reconcile()), serde_json::json!([]));
 }
+
+#[test]
+fn a_zone_nobody_names_is_the_strictest() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let q = dir.path().join("q.jsonl");
+    let jobs = dir.path().join("jobs.jsonl");
+    let job = caij::Job::new("job-1", "act", "", "", "", "now-any-tier", 1).expect("job");
+    caij::submit_guarded(&jobs, &job).expect("submit");
+    let from_job = json(&caiq(
+        &q,
+        &[
+            "enqueue",
+            "--id",
+            "a",
+            "--job-id",
+            "job-1",
+            "--jobs",
+            jobs.to_str().expect("path"),
+            "--json",
+        ],
+    ));
+    assert_eq!(from_job["zone"], "confidential");
+    let by_hand = json(&caiq(
+        &q,
+        &[
+            "enqueue",
+            "--id",
+            "b",
+            "--job-id",
+            "job-2",
+            "--kind",
+            "act",
+            "--type",
+            "this-tier-wait",
+            "--json",
+        ],
+    ));
+    assert_eq!(by_hand["zone"], "confidential");
+}

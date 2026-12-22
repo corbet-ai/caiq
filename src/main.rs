@@ -118,8 +118,9 @@ struct Enqueue {
     /// Declared tier.
     #[arg(long)]
     tier: Option<String>,
-    /// Data zone: public, private or confidential.
-    #[arg(long, value_parser = word::<Zone>, required_unless_present = "jobs")]
+    /// Data zone: public, private or confidential. Where neither this nor the
+    /// job names one, it is confidential.
+    #[arg(long, value_parser = word::<Zone>)]
     zone: Option<Zone>,
     /// Declared price limit.
     #[arg(long)]
@@ -176,7 +177,8 @@ impl Enqueue {
         {
             bail!("--zone is looser than the zone of job {}", self.job_id);
         }
-        let zone = self.zone.or(job_zone);
+        // Nobody named one: the strictest, never a guess that lets data out.
+        let zone = self.zone.or(job_zone).unwrap_or(Zone::Confidential);
         let order_type = match (self.order_type, from_job(|j| &j.order_type)) {
             (Some(order_type), _) => Some(order_type),
             (None, Some(text)) => Some(word(&text).map_err(anyhow::Error::msg)?),
@@ -193,7 +195,7 @@ impl Enqueue {
                 .unwrap_or_else(|| self.job_id.clone()),
             kind: kind.context("neither --kind nor the job names a kind")?,
             tier: self.tier.clone().or_else(|| from_job(|j| &j.tier)),
-            zone: zone.context("neither --zone nor the job names a zone")?,
+            zone,
             price_limit: self
                 .price_limit
                 .clone()
