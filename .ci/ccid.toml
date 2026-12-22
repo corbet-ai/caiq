@@ -26,3 +26,10 @@ checks = ["fmt", "clippy", "test"]
 workflow = "ci"
 command = ["ccid:run-declared-checks"]
 
+
+[checks.caiq-release-build]
+kind = "commands"
+commands = [["bash", ".ci/caiq-release-build.sh"]]
+cache = false
+
+[publish]

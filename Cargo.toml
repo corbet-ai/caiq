@@ -11,12 +11,18 @@ publish = false
 name = "caiq"
 path = "src/lib.rs"
 
+[[bin]]
+name = "caiq"
+path = "src/main.rs"
+
 [dependencies]
 anyhow = "1.0.105"
 caih = { git = "https://git.corbet.ch/corbet-ai/caih.git", rev = "e9a6d883eb9ede63f4fc520ee008ac5f5befae72", version = "0.1.0" }
 caiz = { git = "https://git.corbet.ch/corbet-ai/caiz.git", rev = "41bc96efaed0d882605ccb14c1f282ff0a3462b6", version = "0.1.0" }
 cai-m = { git = "https://git.corbet.ch/corbet-ai/caim.git", rev = "3e4f5128d5e7ad5a5fc27f1984b47c013bb2072a", version = "0.1.0" }
 humantime = "2.4.0"
+caij = { git = "https://git.corbet.ch/corbet-ai/caij.git", rev = "29266b083feec74736748238feee686c6f1697d8", version = "0.1.0" }
+clap = { version = "4.6.10", features = ["derive"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 

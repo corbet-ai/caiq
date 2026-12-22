@@ -13,6 +13,22 @@ This queue holds waits for AI capacity only. Work items, what they depend on and
 how they land are the ledger of `cida`; jobs are `caij`'s journal; a slot is
 `cais`'s. `caiq` runs nothing and watches nothing: a caller claims.
 
+## Commands
+
+```sh
+caiq --queue q.jsonl enqueue --id q-1 --job-id job-1 --kind act --zone public --type this-tier-wait
+caiq --queue q.jsonl list --json
+caiq --queue q.jsonl peek
+caiq --queue q.jsonl claim --json
+caiq --queue q.jsonl release --id q-1 --reason retry_escalate
+caiq --queue q.jsonl cancel --id q-1
+```
+
+With `--jobs <caij journal>`, `enqueue` takes only a job that is there and
+unfinished, and what is not given comes from it. One job waits once.
+
+Exit `0` ok, `1` error or nothing due, `2` usage.
+
 ## The journal
 
 One whole entry per line, the last line of an entry wins. Lines are appended

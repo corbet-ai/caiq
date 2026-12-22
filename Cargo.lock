@@ -108,6 +108,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "caij"
+version = "0.1.0"
+source = "git+https://git.corbet.ch/corbet-ai/caij.git?rev=29266b083feec74736748238feee686c6f1697d8#29266b083feec74736748238feee686c6f1697d8"
+dependencies = [
+ "anyhow",
+ "clap",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "caio"
 version = "0.1.0"
 source = "git+https://git.corbet.ch/corbet-ai/caio.git?rev=6cc8dce6f99901f8b93694983ed4a4d880efd0b1#6cc8dce6f99901f8b93694983ed4a4d880efd0b1"
@@ -126,7 +137,9 @@ dependencies = [
  "anyhow",
  "cai-m",
  "caih 0.1.0 (git+https://git.corbet.ch/corbet-ai/caih.git?rev=e9a6d883eb9ede63f4fc520ee008ac5f5befae72)",
+ "caij",
  "caiz",
+ "clap",
  "humantime",
  "serde",
  "serde_json",
