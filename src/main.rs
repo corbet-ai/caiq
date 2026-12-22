@@ -166,15 +166,15 @@ impl Enqueue {
             job.as_ref().map(field).filter(|v| !v.is_empty()).cloned()
         };
         let kind = self.kind.clone().or_else(|| from_job(|j| &j.kind));
-        // The job's zone says where its data may go: it is never overridden.
+        // The job's zone says where its data may go: it is only ever made stricter.
         let job_zone = from_job(|j| &j.zone)
             .map(|text| word::<Zone>(&text))
             .transpose()
             .map_err(|e| anyhow::anyhow!("job {}: {e}", self.job_id))?;
         if let (Some(given), Some(of_job)) = (self.zone, job_zone)
-            && given != of_job
+            && given < of_job
         {
-            bail!("--zone differs from the zone of job {}", self.job_id);
+            bail!("--zone is looser than the zone of job {}", self.job_id);
         }
         let zone = self.zone.or(job_zone);
         let order_type = match (self.order_type, from_job(|j| &j.order_type)) {

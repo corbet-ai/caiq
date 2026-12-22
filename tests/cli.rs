@@ -106,7 +106,7 @@ fn a_job_in_the_journal_gives_the_fields_and_an_ended_one_is_refused() {
     );
     assert!(entry.get("price_limit").is_none());
     assert_eq!(take("q-2", "job-2").status.code(), Some(1), "unknown job");
-    // The job's zone is never overridden, and a word that is no zone is refused.
+    // The job's zone is only made stricter, and a word that is no zone is refused.
     for (job, zone) in [("job-3", "private"), ("job-4", "secret")] {
         let new = caij::Job::new(job, "act", "", zone, "", "now-any-tier", 1).expect("job");
         caij::submit_guarded(&jobs, &new).expect("submit");
@@ -123,6 +123,9 @@ fn a_job_in_the_journal_gives_the_fields_and_an_ended_one_is_refused() {
     assert_eq!(take("z-2", "job-4").status.code(), Some(1));
     assert_eq!(zoned("z-3", "job-4", "public").status.code(), Some(1));
     assert!(zoned("z-4", "job-3", "private").status.success());
+    let stricter = caij::Job::new("job-5", "act", "", "private", "", "now-any-tier", 1);
+    caij::submit_guarded(&jobs, &stricter.expect("job")).expect("submit");
+    assert!(zoned("z-5", "job-5", "confidential").status.success());
     job.cancel(2).expect("cancel");
     caij::append(&jobs, &job).expect("append");
     assert_eq!(take("q-3", "job-1").status.code(), Some(1), "ended job");

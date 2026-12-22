@@ -27,8 +27,8 @@ caiq --queue q.jsonl reconcile --jobs jobs.jsonl
 ```
 
 With `--jobs <caij journal>`, `enqueue` takes only a job that is there and
-unfinished; what is not given comes from it, and no other zone than the job's is
-taken. A job has one entry at a time: a claimed one waits again by `release`.
+unfinished; what is not given comes from it, and `--zone` may only be stricter than
+the job's. A job has one entry at a time: a claimed one waits again by `release`.
 
 Exit `0` ok, `1` error or nothing due, `2` usage.
 
