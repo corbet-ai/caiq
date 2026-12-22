@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "LGPL-3.0-only WITH LGPL-3.0-linking-exception"
 description = "Queue: jobs waiting for AI capacity, kept until it is there"
-repository = "https://forge.corbet.ch/corbet-ai/caiq.git"
+repository = "https://git.corbet.ch/corbet-ai/caiq.git"
 publish = false
 
 [lib]

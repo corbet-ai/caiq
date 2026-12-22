@@ -27,7 +27,8 @@ caiq --queue q.jsonl reconcile --jobs jobs.jsonl
 ```
 
 With `--jobs <caij journal>`, `enqueue` takes only a job that is there and
-unfinished, and what is not given comes from it. One job waits once.
+unfinished; what is not given comes from it, and no other zone than the job's is
+taken. A job has one entry at a time: a claimed one waits again by `release`.
 
 Exit `0` ok, `1` error or nothing due, `2` usage.
 
@@ -47,7 +48,9 @@ A claim takes, of the waiting entries that are due: the highest
 An entry with `earliest_wakeup_at` is due from that time. Without one it is due
 at once, except `lanes_busy`: a lane frees at no known time, so it waits until
 something wakes it. A claimed entry stays `dispatched`; it comes back through a
-release, and a release for `retry_escalate` raises its level.
+release, and a release for `retry_escalate` raises its level. No offer is kept,
+not even the one `cail` names on escalation: offers change while an entry waits,
+so only `escalation_level` is kept and the offer is chosen fresh at the claim.
 
 ## Reconciling
 

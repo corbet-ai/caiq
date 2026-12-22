@@ -11,7 +11,7 @@
 //! and how they land are `cida`'s ledger; jobs are `caij`'s journal.
 
 use std::fs::{File, OpenOptions};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -134,9 +134,45 @@ impl Entry {
 
 /// The epoch seconds of a UTC time written `YYYY-MM-DDTHH:MM:SS[.f]Z`.
 pub fn epoch(at: &str) -> Option<u64> {
+    // humantime takes a point without digits after it; the journal does not.
+    if at.ends_with(".Z") {
+        return None;
+    }
     let time = humantime::parse_rfc3339(at).ok()?;
     Some(time.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs())
 }
+
+/// The file `path` leads to, links followed, found as `caih` finds it before
+/// it locks: two names of one queue must share one lock.
+fn resolve(path: &Path) -> PathBuf {
+    if let Ok(real) = std::fs::canonicalize(path) {
+        return real;
+    }
+    let mut path = path.to_path_buf();
+    // As many links as the kernel follows; a loop fails at open.
+    for _ in 0..40 {
+        let Ok(target) = std::fs::read_link(&path) else {
+            break;
+        };
+        // An absolute target replaces the whole path.
+        path = path.parent().unwrap_or(Path::new("")).join(target);
+    }
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return path;
+    };
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    match std::fs::canonicalize(dir) {
+        Ok(dir) => dir.join(name),
+        Err(_) => path,
+    }
+}
+
+/// The last second that can be written with four digits of year.
+const LAST_SECOND: u64 = 253_402_300_799;
 
 /// `secs` since the epoch as `YYYY-MM-DDTHH:MM:SSZ`.
 fn utc(secs: u64) -> String {
@@ -185,7 +221,8 @@ impl Queue {
         Ok(entries)
     }
 
-    /// Queue a new waiting entry. Refuses a used id and a job that already waits.
+    /// Queue a new waiting entry. Refuses a used id, and a job that has an entry
+    /// waiting or claimed: a claimed one waits again by [`Queue::release`].
     pub fn enqueue(&self, entry: &Entry) -> Result<()> {
         if entry.state != State::Waiting {
             bail!("a new entry is waiting");
@@ -195,12 +232,10 @@ impl Queue {
             if other.entry_id == entry.entry_id {
                 bail!("entry {} already exists", entry.entry_id);
             }
-            if other.job_id == entry.job_id && other.state == State::Waiting {
-                bail!(
-                    "job {} already waits as entry {}",
-                    entry.job_id,
-                    other.entry_id
-                );
+            if other.job_id == entry.job_id
+                && matches!(other.state, State::Waiting | State::Dispatched)
+            {
+                bail!("job {} already has entry {}", entry.job_id, other.entry_id);
             }
         }
         self.append(entry)
@@ -276,6 +311,9 @@ impl Queue {
         decision: &Decision,
         now: u64,
     ) -> Result<Option<Entry>> {
+        if now > LAST_SECOND {
+            bail!("{now} is no time");
+        }
         let (reason, wakeup_at) = match decision {
             Decision::Take { .. } | Decision::Upgrade { .. } => (None, Some(utc(now))),
             Decision::Wait {
@@ -351,7 +389,7 @@ impl Queue {
 
     /// Hold off other changes until the returned file is dropped.
     fn lock(&self) -> Result<File> {
-        let mut path = self.path.clone().into_os_string();
+        let mut path = resolve(&self.path).into_os_string();
         path.push(".txn");
         let path = PathBuf::from(path);
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {

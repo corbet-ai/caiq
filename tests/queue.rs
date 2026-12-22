@@ -137,3 +137,42 @@ fn concurrent_claims_never_share_an_entry() {
     taken.dedup();
     assert_eq!(taken.len(), 8);
 }
+
+#[test]
+fn a_claimed_job_is_not_queued_twice() {
+    let (_dir, queue) = queue();
+    queue.enqueue(&entry("a")).expect("enqueue");
+    claimed(&queue, NOW).expect("claimed");
+    let mut again = entry("b");
+    again.job_id = "job-a".to_owned();
+    assert!(queue.enqueue(&again).is_err());
+    queue.cancel("a", NOW).expect("cancel");
+    queue
+        .enqueue(&again)
+        .expect("enqueue after the first ended");
+}
+
+#[test]
+fn a_queue_reached_by_a_link_shares_its_lock() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let link = dir.path().join("link.jsonl");
+    std::os::unix::fs::symlink("real.jsonl", &link).expect("symlink");
+    // Before the file exists and after.
+    for id in ["a", "b"] {
+        Queue::new(&link).enqueue(&entry(id)).expect("enqueue");
+        assert!(dir.path().join("real.jsonl.txn").exists());
+        assert!(!dir.path().join("link.jsonl.txn").exists());
+    }
+}
+
+#[test]
+fn a_time_outside_the_journals_form_is_refused() {
+    assert_eq!(caiq::epoch("2027-01-15T08:00:10.Z"), None);
+    assert!(caiq::epoch("2027-01-15T08:00:10.5Z").is_some());
+    let (_dir, queue) = queue();
+    queue.enqueue(&entry("a")).expect("enqueue");
+    let take = caiq::Decision::NoEligible {
+        reason: "r".to_owned(),
+    };
+    assert!(queue.reconcile("a", &take, u64::MAX).is_err());
+}
