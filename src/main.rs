@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use serde::de::DeserializeOwned;
 
-use caiq::{Entry, OrderType, Queue, Reason, State, Zone};
+use caiq::{Decision, Entry, OrderType, Queue, Reason, State, Zone};
 
 /// Queue: jobs waiting for AI capacity, kept until it is there.
 #[derive(Parser)]
@@ -50,6 +50,25 @@ enum Cmd {
         id: String,
         #[command(flatten)]
         clock: Clock,
+    },
+    /// Wake, put back to sleep or end waits from what the neighbours say now.
+    #[command(group(clap::ArgGroup::new("from").required(true).multiple(true)))]
+    Reconcile {
+        /// Waiting entry the plan is for.
+        #[arg(long, requires = "plan", group = "from")]
+        id: Option<String>,
+        /// `caim match --json` output for that entry's order.
+        #[arg(long, requires = "id")]
+        plan: Option<PathBuf>,
+        /// `caij` journal: waits of ended jobs end.
+        #[arg(long, group = "from")]
+        jobs: Option<PathBuf>,
+        /// The time it is, in epoch seconds (the clock's by default).
+        #[arg(long)]
+        now: Option<u64>,
+        /// Print the changed entries as a JSON array.
+        #[arg(long)]
+        json: bool,
     },
     /// List every entry as it stands.
     List {
@@ -211,6 +230,20 @@ fn show_due(entry: Option<Entry>, json: bool) -> Result<ExitCode> {
     }
 }
 
+/// The part of a `caim` match plan that says whether to wait.
+#[derive(serde::Deserialize)]
+struct Plan {
+    decision: Decision,
+}
+
+fn show_all(entries: &[Entry], json: bool) -> Result<()> {
+    if json {
+        writeln!(std::io::stdout(), "{}", serde_json::to_string(entries)?).context("write")
+    } else {
+        entries.iter().try_for_each(|e| show(e, false))
+    }
+}
+
 fn run(cli: Cli) -> Result<ExitCode> {
     let queue = Queue::new(cli.queue);
     match cli.command {
@@ -231,15 +264,37 @@ fn run(cli: Cli) -> Result<ExitCode> {
             clock.json,
         )?,
         Cmd::Cancel { id, clock } => show(&queue.cancel(&id, clock.now())?, clock.json)?,
+        Cmd::Reconcile {
+            id,
+            plan,
+            jobs,
+            now,
+            json,
+        } => {
+            let now = now.unwrap_or_else(caij::now_secs);
+            let mut changed = Vec::new();
+            if let Some(path) = jobs {
+                // caij reads a missing journal as empty, which would hide a wrong path.
+                if !path.is_file() {
+                    bail!("no job journal at {}", path.display());
+                }
+                changed = queue.end_waits(&caij::load(&path)?, now)?;
+            }
+            if let (Some(id), Some(path)) = (id, plan)
+                && !changed.iter().any(|e| e.entry_id == id)
+            {
+                let text =
+                    std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+                let plan: Plan = serde_json::from_slice(&text)
+                    .with_context(|| format!("match plan {}", path.display()))?;
+                changed.extend(queue.reconcile(&id, &plan.decision, now)?);
+            }
+            show_all(&changed, json)?;
+        }
         Cmd::List { state, json } => {
             let mut entries = queue.entries()?;
             entries.retain(|e| state.is_none_or(|s| e.state == s));
-            if json {
-                writeln!(std::io::stdout(), "{}", serde_json::to_string(&entries)?)
-                    .context("write")?;
-            } else {
-                entries.iter().try_for_each(|e| show(e, false))?;
-            }
+            show_all(&entries, json)?;
         }
     }
     Ok(ExitCode::SUCCESS)

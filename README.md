@@ -22,6 +22,8 @@ caiq --queue q.jsonl peek
 caiq --queue q.jsonl claim --json
 caiq --queue q.jsonl release --id q-1 --reason retry_escalate
 caiq --queue q.jsonl cancel --id q-1
+caiq --queue q.jsonl reconcile --id q-1 --plan plan.json
+caiq --queue q.jsonl reconcile --jobs jobs.jsonl
 ```
 
 With `--jobs <caij journal>`, `enqueue` takes only a job that is there and
@@ -46,6 +48,17 @@ An entry with `earliest_wakeup_at` is due from that time. Without one it is due
 at once, except `lanes_busy`: a lane frees at no known time, so it waits until
 something wakes it. A claimed entry stays `dispatched`; it comes back through a
 release, and a release for `retry_escalate` raises its level.
+
+## Reconciling
+
+`reconcile --plan` takes what `caim match --json` says now for an entry's order
+(`caim` reads the slots of `cais`). `take` or `upgrade` wakes it. `wait` with a
+reset time sets that time; `wait` without one makes it a lane wait. With no
+eligible offer the entry is left as it is, for its caller to cancel or retry.
+
+`reconcile --jobs` ends the waits of jobs that have ended: `cancelled` for a
+cancelled job, `expired` for one that landed, was fixed or failed. Nothing else
+expires: an entry is never dropped for its age.
 
 ## Licence
 

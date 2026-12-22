@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-pub use cai_m::OrderType;
+pub use cai_m::{Decision, OrderType};
 pub use caiz::Zone;
 
 /// Where an entry stands.
@@ -136,6 +136,12 @@ impl Entry {
 pub fn epoch(at: &str) -> Option<u64> {
     let time = humantime::parse_rfc3339(at).ok()?;
     Some(time.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs())
+}
+
+/// `secs` since the epoch as `YYYY-MM-DDTHH:MM:SSZ`.
+fn utc(secs: u64) -> String {
+    let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+    humantime::format_rfc3339_seconds(time).to_string()
 }
 
 /// The queue in one file.
@@ -259,6 +265,64 @@ impl Queue {
             e.state = State::Cancelled;
             Ok(())
         })
+    }
+
+    /// Apply what `caim` now decides for a waiting entry's order, so that a
+    /// reset or a free lane wakes it. `None` when the decision changes nothing
+    /// (no offer is eligible: the entry stays as it is, for its caller to judge).
+    pub fn reconcile(
+        &self,
+        entry_id: &str,
+        decision: &Decision,
+        now: u64,
+    ) -> Result<Option<Entry>> {
+        let (reason, wakeup_at) = match decision {
+            Decision::Take { .. } | Decision::Upgrade { .. } => (None, Some(utc(now))),
+            Decision::Wait {
+                earliest_reset_at: Some(at),
+                ..
+            } => {
+                let at = epoch(at).with_context(|| format!("unreadable reset time {at:?}"))?;
+                (Some(Reason::CapacityWait), Some(utc(at)))
+            }
+            Decision::Wait {
+                earliest_reset_at: None,
+                ..
+            } => (Some(Reason::LanesBusy), None),
+            Decision::NoEligible { .. } => return Ok(None),
+        };
+        self.change(entry_id, now, |e| {
+            if e.state != State::Waiting {
+                bail!("entry {} does not wait", e.entry_id);
+            }
+            e.reason = reason.unwrap_or(e.reason);
+            e.earliest_wakeup_at = wakeup_at;
+            Ok(())
+        })
+        .map(Some)
+    }
+
+    /// End the waits whose job is over: `cancelled` with a cancelled job,
+    /// `expired` with any other ended one. Returns what changed.
+    pub fn end_waits(&self, jobs: &[caij::Job], now: u64) -> Result<Vec<Entry>> {
+        let _txn = self.lock()?;
+        let mut ended = Vec::new();
+        for mut entry in self.entries()? {
+            let job = jobs.iter().find(|j| j.job_id == entry.job_id);
+            let Some(job) = job.filter(|j| entry.state == State::Waiting && j.state.is_terminal())
+            else {
+                continue;
+            };
+            entry.state = if job.state == caij::JobState::Cancelled {
+                State::Cancelled
+            } else {
+                State::Expired
+            };
+            entry.updated_at = now;
+            self.append(&entry)?;
+            ended.push(entry);
+        }
+        Ok(ended)
     }
 
     /// Change one entry under the queue's lock and append the result.

@@ -110,3 +110,70 @@ fn a_job_in_the_journal_gives_the_fields_and_an_ended_one_is_refused() {
     caij::append(&jobs, &job).expect("append");
     assert_eq!(take("q-3", "job-1").status.code(), Some(1), "ended job");
 }
+
+#[test]
+fn a_match_plan_wakes_a_lane_wait_or_sets_its_reset() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let q = dir.path().join("q.jsonl");
+    let plan = dir.path().join("plan.json");
+    let mut busy = NEW.to_vec();
+    busy.extend(["--reason", "lanes_busy"]);
+    json(&caiq(&q, &busy));
+    let claim = |now: &str| caiq(&q, &["claim", "--now", now, "--json"]);
+    assert_eq!(claim("1800000000").status.code(), Some(1), "asleep");
+
+    let apply = |decision: serde_json::Value| {
+        std::fs::write(&plan, serde_json::json!({"decision": decision}).to_string())
+            .expect("write");
+        let path = plan.to_str().expect("path");
+        json(&caiq(
+            &q,
+            &[
+                "reconcile",
+                "--id",
+                "q-1",
+                "--plan",
+                path,
+                "--now",
+                "1800000000",
+                "--json",
+            ],
+        ))
+    };
+    let wait = |reset: Option<&str>| serde_json::json!({"action": "wait", "tier": "fast", "earliest_reset_at": reset, "reason": "r"});
+    assert_eq!(
+        apply(serde_json::json!({"action": "no_eligible", "reason": "r"})),
+        serde_json::json!([])
+    );
+    let reset = apply(wait(Some("2027-01-15T08:00:10Z")));
+    assert_eq!(
+        (&reset[0]["reason"], &reset[0]["earliest_wakeup_at"]),
+        (&"capacity_wait".into(), &"2027-01-15T08:00:10Z".into())
+    );
+    assert_eq!(apply(wait(None))[0]["reason"], "lanes_busy");
+    assert_eq!(claim("1900000000").status.code(), Some(1), "asleep again");
+    let free = apply(serde_json::json!(
+        {"action": "take", "tier": "fast", "account": "a", "model": "m", "pool": null}
+    ));
+    assert_eq!(free[0]["earliest_wakeup_at"], "2027-01-15T08:00:00Z");
+    assert_eq!(json(&claim("1800000000"))["entry_id"], "q-1");
+    assert_eq!(caiq(&q, &["reconcile"]).status.code(), Some(2));
+}
+
+#[test]
+fn the_wait_of_an_ended_job_ends() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let q = dir.path().join("q.jsonl");
+    let jobs = dir.path().join("jobs.jsonl");
+    let jobs_arg = jobs.to_str().expect("path");
+    json(&caiq(&q, NEW));
+    let reconcile = || caiq(&q, &["reconcile", "--jobs", jobs_arg, "--json"]);
+    assert_eq!(reconcile().status.code(), Some(1), "no journal there");
+    let mut job = caij::Job::new("job-1", "act", "", "public", "", "", 1).expect("job");
+    caij::submit_guarded(&jobs, &job).expect("submit");
+    assert_eq!(json(&reconcile()), serde_json::json!([]));
+    job.land(2).expect("land");
+    caij::append(&jobs, &job).expect("append");
+    assert_eq!(json(&reconcile())[0]["state"], "expired");
+    assert_eq!(json(&reconcile()), serde_json::json!([]));
+}
