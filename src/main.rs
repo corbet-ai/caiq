@@ -256,22 +256,21 @@ fn run(cli: Cli) -> Result<ExitCode> {
     let queue = Queue::new(cli.queue);
     match cli.command {
         Cmd::Enqueue(new) => {
-            let entry = new.entry()?;
-            queue.enqueue(&entry)?;
+            let entry = queue.enqueue_with(|| new.entry())?;
             show(&entry, new.clock.json)?;
         }
-        Cmd::Peek(clock) => return show_due(queue.peek(clock.now())?, clock.json),
-        Cmd::Claim(clock) => return show_due(queue.claim(clock.now())?, clock.json),
+        Cmd::Peek(clock) => return show_due(queue.peek_at(|| clock.now())?, clock.json),
+        Cmd::Claim(clock) => return show_due(queue.claim_at(|| clock.now())?, clock.json),
         Cmd::Release {
             id,
             reason,
             wakeup_at,
             clock,
         } => show(
-            &queue.release(&id, reason, wakeup_at, clock.now())?,
+            &queue.release_at(&id, reason, wakeup_at, || clock.now())?,
             clock.json,
         )?,
-        Cmd::Cancel { id, clock } => show(&queue.cancel(&id, clock.now())?, clock.json)?,
+        Cmd::Cancel { id, clock } => show(&queue.cancel_at(&id, || clock.now())?, clock.json)?,
         Cmd::Reconcile {
             id,
             plan,
@@ -279,14 +278,16 @@ fn run(cli: Cli) -> Result<ExitCode> {
             now,
             json,
         } => {
-            let now = now.unwrap_or_else(caij::now_secs);
+            let clock = || now.unwrap_or_else(caij::now_secs);
             let mut changed = Vec::new();
             if let Some(path) = jobs {
-                // caij reads a missing journal as empty, which would hide a wrong path.
-                if !path.is_file() {
-                    bail!("no job journal at {}", path.display());
-                }
-                changed = queue.end_waits(&caij::load(&path)?, now)?;
+                changed = queue.end_waits_with(|| {
+                    // caij reads a missing journal as empty, which would hide a wrong path.
+                    if !path.is_file() {
+                        bail!("no job journal at {}", path.display());
+                    }
+                    Ok((caij::load(&path)?, clock()))
+                })?;
             }
             if let (Some(id), Some(path)) = (id, plan)
                 && !changed.iter().any(|e| e.entry_id == id)
@@ -295,7 +296,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
                 let plan: Plan = serde_json::from_slice(&text)
                     .with_context(|| format!("match plan {}", path.display()))?;
-                changed.extend(queue.reconcile(&id, &plan.decision, now)?);
+                changed.extend(queue.reconcile_at(&id, &plan.decision, clock)?);
             }
             show_all(&changed, json)?;
         }

@@ -236,3 +236,189 @@ fn a_zone_nobody_names_is_the_strictest() {
     ));
     assert_eq!(by_hand["zone"], "confidential");
 }
+
+#[test]
+fn enqueue_and_reconcile_read_jobs_inside_the_queue_lock() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let q = dir.path().join("q.jsonl");
+    let txn = dir.path().join("q.jsonl.txn");
+    let jobs = dir.path().join("jobs.jsonl");
+    let jobs_arg = jobs.to_str().expect("path");
+
+    let open_lock = || {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&txn)
+            .expect("open txn");
+        file.lock().expect("lock txn");
+        file
+    };
+
+    // Part 1: enqueue --jobs must read jobs.jsonl only after acquiring q.jsonl.txn.
+    let job1 = caij::Job::new("job-1", "act", "", "public", "", "now-any-tier", 1).expect("job");
+    caij::submit_guarded(&jobs, &job1).expect("submit job-1");
+    let lock = open_lock();
+    let child = Command::new(env!("CARGO_BIN_EXE_caiq"))
+        .arg("--queue")
+        .arg(&q)
+        .args([
+            "enqueue", "--id", "q-1", "--job-id", "job-1", "--jobs", jobs_arg,
+        ])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn enqueue");
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    caij::transition_guarded(&jobs, "job-1", |j| j.cancel(2)).expect("cancel job-1");
+    drop(lock);
+    let out = child.wait_with_output().expect("wait enqueue");
+    assert!(
+        !out.status.success(),
+        "enqueue succeeded for a cancelled job: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let entries = caiq::Queue::new(&q).entries().expect("entries");
+    assert!(
+        !entries
+            .iter()
+            .any(|e| e.entry_id == "q-1" && e.state == caiq::State::Waiting),
+        "q-1 should not be waiting after job-1 was cancelled"
+    );
+
+    // Part 2: reconcile --jobs must read jobs.jsonl only after acquiring q.jsonl.txn.
+    let job2 = caij::Job::new("job-2", "act", "", "public", "", "now-any-tier", 1).expect("job");
+    caij::submit_guarded(&jobs, &job2).expect("submit job-2");
+    json(&caiq(
+        &q,
+        &[
+            "enqueue", "--id", "q-2", "--job-id", "job-2", "--jobs", jobs_arg, "--json",
+        ],
+    ));
+    let lock = open_lock();
+    let child = Command::new(env!("CARGO_BIN_EXE_caiq"))
+        .arg("--queue")
+        .arg(&q)
+        .args(["reconcile", "--jobs", jobs_arg, "--json"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn reconcile");
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    caij::transition_guarded(&jobs, "job-2", |j| j.cancel(2)).expect("cancel job-2");
+    drop(lock);
+    let out = child.wait_with_output().expect("wait reconcile");
+    let changed = json(&out);
+    let arr = changed.as_array().expect("array");
+    assert!(
+        arr.iter()
+            .any(|e| e["entry_id"] == "q-2" && e["state"] == "cancelled"),
+        "expected q-2 to be cancelled, got {changed}"
+    );
+}
+
+#[test]
+fn empty_tier_or_price_limit_is_refused() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let q = dir.path().join("q.jsonl");
+    let jobs = dir.path().join("jobs.jsonl");
+    let job =
+        caij::Job::new("job-1", "act", "free", "public", "free", "now-any-tier", 1).expect("job");
+    caij::submit_guarded(&jobs, &job).expect("submit");
+    let jobs_arg = jobs.to_str().expect("path");
+
+    let run = |extra: &[&str]| {
+        let mut args = vec![
+            "enqueue", "--id", "q-1", "--job-id", "job-1", "--jobs", jobs_arg,
+        ];
+        args.extend_from_slice(extra);
+        caiq(&q, &args)
+    };
+    assert_eq!(
+        run(&["--price-limit", "", "--tier", ""]).status.code(),
+        Some(1)
+    );
+    assert_eq!(run(&["--price-limit", ""]).status.code(), Some(1));
+    assert_eq!(run(&["--tier", ""]).status.code(), Some(1));
+    assert!(caiq::Queue::new(&q).entries().expect("entries").is_empty());
+}
+
+#[test]
+fn claim_samples_wall_clock_after_acquiring_lock() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let q = dir.path().join("q.jsonl");
+    let txn = dir.path().join("q.jsonl.txn");
+
+    let start = caij::now_secs();
+    let mut t0 = start;
+    for _ in 0..60 {
+        let now = caij::now_secs();
+        if now > start {
+            t0 = now;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let wakeup = humantime::format_rfc3339_seconds(
+        std::time::UNIX_EPOCH + std::time::Duration::from_secs(t0 + 1),
+    )
+    .to_string();
+    let t0_str = t0.to_string();
+    json(&caiq(
+        &q,
+        &[
+            "enqueue",
+            "--id",
+            "q-1",
+            "--job-id",
+            "job-1",
+            "--kind",
+            "act",
+            "--zone",
+            "public",
+            "--type",
+            "this-tier-wait",
+            "--wakeup-at",
+            &wakeup,
+            "--now",
+            &t0_str,
+            "--json",
+        ],
+    ));
+
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&txn)
+        .expect("open txn");
+    lock.lock().expect("lock txn");
+
+    let child = Command::new(env!("CARGO_BIN_EXE_caiq"))
+        .arg("--queue")
+        .arg(&q)
+        .args(["claim", "--json"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn claim");
+
+    for _ in 0..150 {
+        if caij::now_secs() > t0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let before_release = caij::now_secs();
+    drop(lock);
+
+    let out = child.wait_with_output().expect("wait claim");
+    let claimed = json(&out);
+    assert_eq!(claimed["entry_id"], "q-1");
+    let updated_at = claimed["updated_at"].as_u64().expect("updated_at");
+    assert!(
+        updated_at >= before_release,
+        "updated_at {updated_at} predates lock release {before_release}"
+    );
+}

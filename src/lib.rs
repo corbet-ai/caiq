@@ -123,6 +123,15 @@ impl Entry {
         {
             bail!("kind must be lowercase letters, digits and hyphens");
         }
+        for (field, value) in [("tier", &self.tier), ("price_limit", &self.price_limit)] {
+            if let Some(value) = value
+                && (value.is_empty()
+                    || value.len() > 64
+                    || !value.bytes().all(|b| b.is_ascii_graphic()))
+            {
+                bail!("{field} must be 1 to 64 visible ASCII characters without whitespace");
+            }
+        }
         if let Some(at) = &self.earliest_wakeup_at
             && epoch(at).is_none()
         {
@@ -139,7 +148,13 @@ pub fn epoch(at: &str) -> Option<u64> {
         return None;
     }
     let time = humantime::parse_rfc3339(at).ok()?;
-    Some(time.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs())
+    let dur = time.duration_since(std::time::UNIX_EPOCH).ok()?;
+    let secs = if dur.subsec_nanos() > 0 {
+        dur.as_secs().checked_add(1)?
+    } else {
+        dur.as_secs()
+    };
+    (secs <= LAST_SECOND).then_some(secs)
 }
 
 /// The file `path` leads to, links followed, found as `caih` finds it before
@@ -194,6 +209,11 @@ impl Queue {
 
     /// Every entry as it stands now, in the order they were first queued.
     pub fn entries(&self) -> Result<Vec<Entry>> {
+        let _txn = self.lock_shared()?;
+        self.entries_unlocked()
+    }
+
+    fn entries_unlocked(&self) -> Result<Vec<Entry>> {
         let text = match std::fs::read(&self.path) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -210,6 +230,9 @@ impl Queue {
             // Skipping a broken line would drop a job, so it stops the command.
             let entry: Entry = serde_json::from_slice(line)
                 .with_context(|| format!("{} line {}", self.path.display(), n + 1))?;
+            entry
+                .validate()
+                .with_context(|| format!("{} line {}", self.path.display(), n + 1))?;
             match index.get(&entry.entry_id) {
                 Some(&i) => entries[i] = entry,
                 None => {
@@ -224,11 +247,19 @@ impl Queue {
     /// Queue a new waiting entry. Refuses a used id, and a job that has an entry
     /// waiting or claimed: a claimed one waits again by [`Queue::release`].
     pub fn enqueue(&self, entry: &Entry) -> Result<()> {
+        self.enqueue_with(|| Ok(entry.clone())).map(|_| ())
+    }
+
+    /// Build and queue a new waiting entry under the queue's lock, so checks
+    /// against external state (such as a job journal) stay ordered with
+    /// [`Queue::end_waits`].
+    pub fn enqueue_with(&self, build: impl FnOnce() -> Result<Entry>) -> Result<Entry> {
+        let _txn = self.lock()?;
+        let entry = build()?;
         if entry.state != State::Waiting {
             bail!("a new entry is waiting");
         }
-        let _txn = self.lock()?;
-        for other in self.entries()? {
+        for other in self.entries_unlocked()? {
             if other.entry_id == entry.entry_id {
                 bail!("entry {} already exists", entry.entry_id);
             }
@@ -238,13 +269,24 @@ impl Queue {
                 bail!("job {} already has entry {}", entry.job_id, other.entry_id);
             }
         }
-        self.append(entry)
+        self.append(&entry)?;
+        Ok(entry)
     }
 
     /// The entry a claim at `now` would take: the highest escalation level, then
     /// the highest priority, then the longest queued.
     pub fn peek(&self, now: u64) -> Result<Option<Entry>> {
-        let mut due: Vec<Entry> = self.entries()?;
+        self.peek_at(|| now)
+    }
+
+    /// Like [`Queue::peek`], reading the clock after acquiring the shared lock.
+    pub fn peek_at(&self, now: impl FnOnce() -> u64) -> Result<Option<Entry>> {
+        let _txn = self.lock_shared()?;
+        self.peek_unlocked(now())
+    }
+
+    fn peek_unlocked(&self, now: u64) -> Result<Option<Entry>> {
+        let mut due: Vec<Entry> = self.entries_unlocked()?;
         due.retain(|e| e.is_due(now));
         // Stable: entries of one second stay in the order they were queued.
         due.sort_by_key(|e| {
@@ -259,8 +301,14 @@ impl Queue {
 
     /// Take the next due entry: it becomes `dispatched`. `None` when none is due.
     pub fn claim(&self, now: u64) -> Result<Option<Entry>> {
+        self.claim_at(|| now)
+    }
+
+    /// Like [`Queue::claim`], reading the clock after acquiring the queue lock.
+    pub fn claim_at(&self, now: impl FnOnce() -> u64) -> Result<Option<Entry>> {
         let _txn = self.lock()?;
-        let Some(mut entry) = self.peek(now)? else {
+        let now = now();
+        let Some(mut entry) = self.peek_unlocked(now)? else {
             return Ok(None);
         };
         entry.state = State::Dispatched;
@@ -277,7 +325,18 @@ impl Queue {
         wakeup_at: Option<String>,
         now: u64,
     ) -> Result<Entry> {
-        self.change(entry_id, now, |e| {
+        self.release_at(entry_id, reason, wakeup_at, || now)
+    }
+
+    /// Like [`Queue::release`], reading the clock after acquiring the queue lock.
+    pub fn release_at(
+        &self,
+        entry_id: &str,
+        reason: Option<Reason>,
+        wakeup_at: Option<String>,
+        now: impl FnOnce() -> u64,
+    ) -> Result<Entry> {
+        self.change_at(entry_id, now, |e| {
             if e.state != State::Dispatched {
                 bail!("entry {} is not claimed", e.entry_id);
             }
@@ -293,7 +352,12 @@ impl Queue {
 
     /// Give an entry up, waiting or claimed.
     pub fn cancel(&self, entry_id: &str, now: u64) -> Result<Entry> {
-        self.change(entry_id, now, |e| {
+        self.cancel_at(entry_id, || now)
+    }
+
+    /// Like [`Queue::cancel`], reading the clock after acquiring the queue lock.
+    pub fn cancel_at(&self, entry_id: &str, now: impl FnOnce() -> u64) -> Result<Entry> {
+        self.change_at(entry_id, now, |e| {
             if !matches!(e.state, State::Waiting | State::Dispatched) {
                 bail!("entry {} has already ended", e.entry_id);
             }
@@ -311,8 +375,28 @@ impl Queue {
         decision: &Decision,
         now: u64,
     ) -> Result<Option<Entry>> {
+        self.reconcile_at(entry_id, decision, || now)
+    }
+
+    /// Like [`Queue::reconcile`], reading the clock after acquiring the queue lock.
+    pub fn reconcile_at(
+        &self,
+        entry_id: &str,
+        decision: &Decision,
+        now: impl FnOnce() -> u64,
+    ) -> Result<Option<Entry>> {
+        let _txn = self.lock()?;
+        let now = now();
         if now > LAST_SECOND {
             bail!("{now} is no time");
+        }
+        let mut entry = self
+            .entries_unlocked()?
+            .into_iter()
+            .find(|e| e.entry_id == entry_id)
+            .with_context(|| format!("unknown entry {entry_id}"))?;
+        if entry.state != State::Waiting {
+            bail!("entry {} does not wait", entry.entry_id);
         }
         let (reason, wakeup_at) = match decision {
             Decision::Take { .. } | Decision::Upgrade { .. } => (None, Some(utc(now))),
@@ -329,23 +413,34 @@ impl Queue {
             } => (Some(Reason::LanesBusy), None),
             Decision::NoEligible { .. } => return Ok(None),
         };
-        self.change(entry_id, now, |e| {
-            if e.state != State::Waiting {
-                bail!("entry {} does not wait", e.entry_id);
-            }
-            e.reason = reason.unwrap_or(e.reason);
-            e.earliest_wakeup_at = wakeup_at;
-            Ok(())
-        })
-        .map(Some)
+        entry.reason = reason.unwrap_or(entry.reason);
+        entry.earliest_wakeup_at = wakeup_at;
+        entry.updated_at = now;
+        self.append(&entry)?;
+        Ok(Some(entry))
     }
 
     /// End the waits whose job is over: `cancelled` with a cancelled job,
     /// `expired` with any other ended one. Returns what changed.
     pub fn end_waits(&self, jobs: &[caij::Job], now: u64) -> Result<Vec<Entry>> {
         let _txn = self.lock()?;
+        self.end_waits_locked(jobs, now)
+    }
+
+    /// Load jobs and end the waits whose job is over under the queue's lock,
+    /// so job checks stay ordered with [`Queue::enqueue_with`].
+    pub fn end_waits_with(
+        &self,
+        load: impl FnOnce() -> Result<(Vec<caij::Job>, u64)>,
+    ) -> Result<Vec<Entry>> {
+        let _txn = self.lock()?;
+        let (jobs, now) = load()?;
+        self.end_waits_locked(&jobs, now)
+    }
+
+    fn end_waits_locked(&self, jobs: &[caij::Job], now: u64) -> Result<Vec<Entry>> {
         let mut ended = Vec::new();
-        for mut entry in self.entries()? {
+        for mut entry in self.entries_unlocked()? {
             let job = jobs.iter().find(|j| j.job_id == entry.job_id);
             let Some(job) = job.filter(|j| entry.state == State::Waiting && j.state.is_terminal())
             else {
@@ -364,20 +459,20 @@ impl Queue {
     }
 
     /// Change one entry under the queue's lock and append the result.
-    fn change(
+    fn change_at(
         &self,
         entry_id: &str,
-        now: u64,
+        now: impl FnOnce() -> u64,
         change: impl FnOnce(&mut Entry) -> Result<()>,
     ) -> Result<Entry> {
         let _txn = self.lock()?;
         let mut entry = self
-            .entries()?
+            .entries_unlocked()?
             .into_iter()
             .find(|e| e.entry_id == entry_id)
             .with_context(|| format!("unknown entry {entry_id}"))?;
         change(&mut entry)?;
-        entry.updated_at = now;
+        entry.updated_at = now();
         self.append(&entry)?;
         Ok(entry)
     }
@@ -387,11 +482,51 @@ impl Queue {
         caih::append_record(&self.path, &serde_json::to_string(entry)?)
     }
 
-    /// Hold off other changes until the returned file is dropped.
-    fn lock(&self) -> Result<File> {
+    fn txn_path(&self) -> PathBuf {
         let mut path = resolve(&self.path).into_os_string();
         path.push(".txn");
-        let path = PathBuf::from(path);
+        PathBuf::from(path)
+    }
+
+    /// Hold off writers until the returned file is dropped. When neither the
+    /// queue nor its lock file exists yet, there is nothing to serialize.
+    fn lock_shared(&self) -> Result<Option<File>> {
+        let path = self.txn_path();
+        let file = match File::open(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if !self.path.exists() {
+                    return Ok(None);
+                }
+                match OpenOptions::new()
+                    .create(true)
+                    .truncate(false)
+                    .write(true)
+                    .open(&path)
+                {
+                    Ok(file) => file,
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::PermissionDenied
+                                | std::io::ErrorKind::ReadOnlyFilesystem
+                        ) =>
+                    {
+                        return Ok(None);
+                    }
+                    Err(e) => return Err(e).with_context(|| format!("open {}", path.display())),
+                }
+            }
+            Err(e) => return Err(e).with_context(|| format!("open {}", path.display())),
+        };
+        file.lock_shared()
+            .with_context(|| format!("lock {}", path.display()))?;
+        Ok(Some(file))
+    }
+
+    /// Hold off other changes until the returned file is dropped.
+    fn lock(&self) -> Result<File> {
+        let path = self.txn_path();
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("create {}", parent.display()))?;
