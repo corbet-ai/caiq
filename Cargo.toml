@@ -17,9 +17,9 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1.0.105"
-caih = { git = "https://git.corbet.ch/corbet-ai/caih.git", rev = "61938889db029767b7d3f15426ef0ff39d83e31c", version = "0.1.0" }
-caiz = { git = "https://git.corbet.ch/corbet-ai/caiz.git", rev = "506b3f1ed939c05602f8dd7e3d4319c039a7a68d", version = "0.1.0" }
-cai-m = { git = "https://git.corbet.ch/corbet-ai/caim.git", rev = "a9ed4b8dcd2b4d2f8511a677966d48854260a0dd", version = "0.1.0" }
+caih = { git = "https://git.corbet.ch/corbet-ai/caih.git", rev = "662181500d6b277462bde1a7d772204da3971be1", version = "0.1.0" }
+caiz = { git = "https://git.corbet.ch/corbet-ai/caiz.git", rev = "e6a10602448b4b75b1783f86fd1dd8650b129a08", version = "0.1.0" }
+cai-m = { git = "https://git.corbet.ch/corbet-ai/caim.git", rev = "ce14e83fc7bdac64f652bf259c58b0bbea483fce", version = "0.1.0" }
 humantime = "2.4.0"
 caij = { git = "https://git.corbet.ch/corbet-ai/caij.git", rev = "5752ed3cec3cf52fd4ecaef94c0c52cdab1e0485", version = "0.1.0" }
 clap = { version = "4.6.10", features = ["derive"] }
