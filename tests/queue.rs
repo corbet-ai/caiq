@@ -88,7 +88,10 @@ fn a_release_brings_a_claim_back_and_a_failure_raises_it() {
 fn what_would_double_a_job_or_break_the_file_is_refused() {
     let (dir, queue) = queue();
     queue.enqueue(&entry("a")).expect("enqueue");
-    assert!(queue.enqueue(&entry("a")).is_err(), "used id");
+    let mut same_id = entry("a");
+    same_id.job_id = "job-other".to_owned();
+    let err = queue.enqueue(&same_id).unwrap_err();
+    assert!(err.to_string().contains("already exists"), "{err}");
     let mut same_job = entry("b");
     same_job.job_id = "job-a".to_owned();
     assert!(queue.enqueue(&same_job).is_err(), "job already waits");
@@ -107,6 +110,9 @@ fn what_would_double_a_job_or_break_the_file_is_refused() {
         .enqueue(&entry("e"))
         .expect("enqueue after a torn line");
     assert_eq!(queue.entries().expect("entries").len(), 2);
+    queue.cancel("a", NOW).expect("cancel");
+    let err = queue.enqueue(&entry("a")).unwrap_err();
+    assert!(err.to_string().contains("already exists"), "{err}");
     // A whole line that is no entry stops the command instead of dropping a job.
     std::fs::write(&path, [good.as_slice(), b"{}\n"].concat()).expect("write");
     assert!(queue.entries().is_err());

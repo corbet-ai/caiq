@@ -21,13 +21,13 @@ caiq --queue q.jsonl list --json
 caiq --queue q.jsonl peek
 caiq --queue q.jsonl claim --json
 caiq --queue q.jsonl release --id q-1 --reason retry_escalate
-caiq --queue q.jsonl cancel --id q-1
 caiq --queue q.jsonl reconcile --id q-1 --plan plan.json
+caiq --queue q.jsonl cancel --id q-1
 caiq --queue q.jsonl reconcile --jobs jobs.jsonl
 ```
 
 With `--jobs <caij journal>`, `enqueue` takes only a job that is there and
-unfinished; what is not given comes from it, and `--zone` may only be stricter than
+unfinished; what is not given comes from it, and `--zone` may not be looser than
 the job's. A zone nobody names is `confidential`. A job has one entry at a time: a claimed one waits again by `release`.
 
 Exit `0` ok, `1` error or nothing due, `2` usage.
