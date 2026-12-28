@@ -17,11 +17,11 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1.0.105"
-caih = { git = "https://git.corbet.ch/corbet-ai/caih.git", rev = "8411c730c4e7f08b586d06d187820294ca86ec98", version = "0.1.0" }
-caiz = { git = "https://git.corbet.ch/corbet-ai/caiz.git", rev = "41bc96efaed0d882605ccb14c1f282ff0a3462b6", version = "0.1.0" }
-cai-m = { git = "https://git.corbet.ch/corbet-ai/caim.git", rev = "f8e0b98f06c9fd5b0e0dff4e18e8be23f9a418a6", version = "0.1.0" }
+caih = { git = "https://git.corbet.ch/corbet-ai/caih.git", rev = "61938889db029767b7d3f15426ef0ff39d83e31c", version = "0.1.0" }
+caiz = { git = "https://git.corbet.ch/corbet-ai/caiz.git", rev = "506b3f1ed939c05602f8dd7e3d4319c039a7a68d", version = "0.1.0" }
+cai-m = { git = "https://git.corbet.ch/corbet-ai/caim.git", rev = "a9ed4b8dcd2b4d2f8511a677966d48854260a0dd", version = "0.1.0" }
 humantime = "2.4.0"
-caij = { git = "https://git.corbet.ch/corbet-ai/caij.git", rev = "da927cefb1587c7014032b89c14159f65c585d84", version = "0.1.0" }
+caij = { git = "https://git.corbet.ch/corbet-ai/caij.git", rev = "5752ed3cec3cf52fd4ecaef94c0c52cdab1e0485", version = "0.1.0" }
 clap = { version = "4.6.10", features = ["derive"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
