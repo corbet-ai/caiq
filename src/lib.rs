@@ -252,7 +252,7 @@ impl Queue {
 
     /// Build and queue a new waiting entry under the queue's lock, so checks
     /// against external state (such as a job journal) stay ordered with
-    /// [`Queue::end_waits`].
+    /// [`Queue::end_waits_with`].
     pub fn enqueue_with(&self, build: impl FnOnce() -> Result<Entry>) -> Result<Entry> {
         let _txn = self.lock()?;
         let entry = build()?;
@@ -420,13 +420,6 @@ impl Queue {
         Ok(Some(entry))
     }
 
-    /// End the waits whose job is over: `cancelled` with a cancelled job,
-    /// `expired` with any other ended one. Returns what changed.
-    pub fn end_waits(&self, jobs: &[caij::Job], now: u64) -> Result<Vec<Entry>> {
-        let _txn = self.lock()?;
-        self.end_waits_locked(jobs, now)
-    }
-
     /// Load jobs and end the waits whose job is over under the queue's lock,
     /// so job checks stay ordered with [`Queue::enqueue_with`].
     pub fn end_waits_with(
@@ -435,10 +428,6 @@ impl Queue {
     ) -> Result<Vec<Entry>> {
         let _txn = self.lock()?;
         let (jobs, now) = load()?;
-        self.end_waits_locked(&jobs, now)
-    }
-
-    fn end_waits_locked(&self, jobs: &[caij::Job], now: u64) -> Result<Vec<Entry>> {
         let mut ended = Vec::new();
         for mut entry in self.entries_unlocked()? {
             let job = jobs.iter().find(|j| j.job_id == entry.job_id);
